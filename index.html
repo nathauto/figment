@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Figment</title>
+<meta name="claude:search" content="A small creative toy where you describe your dream house in your own words and watch a 3D model appear that you can turn around with your finger. Keep editing by chatting: add a pool, switch to night, turn it into a castle. Invite friends to build theirs. Similar to an AI scene builder or an architect model viewer.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#faf6ef;--card:#fff;--ink:#2a2438;--mute:#7a7289;--accent:#7c5cff;--line:#e8e1d4;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14121c;--card:#1e1b2b;--ink:#f1edf9;--mute:#a49cb8;--accent:#9b82ff;--line:#322d45}}
+:root[data-theme="dark"]{--bg:#14121c;--card:#1e1b2b;--ink:#f1edf9;--mute:#a49cb8;--accent:#9b82ff;--line:#322d45}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,"Iowan Old Style",serif;line-height:1.45}
+main{max-width:560px;margin:0 auto;padding:18px 16px 40px}
+h1{font-size:26px;margin:6px 0 2px;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:0 0 14px;font-size:15px}
+.stage{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+#scene{line-height:0;touch-action:none;cursor:grab;min-height:200px}#scene canvas{display:block;width:100%}
+.cap{padding:10px 14px 12px}
+.cap b{font-size:18px}.cap p{margin:2px 0 0;color:var(--mute);font-size:14px}
+.row{display:flex;gap:8px;margin:14px 0 8px}
+input[type=text]{flex:1;min-width:0;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:16px Georgia,serif}
+button{font:600 15px system-ui,sans-serif;border:0;border-radius:12px;padding:0 16px;background:var(--accent);color:#fff;cursor:pointer}
+button.alt{background:transparent;color:var(--accent);border:1px solid var(--accent);padding:10px 14px}
+button:disabled{opacity:.5}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 14px}
+.chip{font:13px system-ui,sans-serif;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+#status{min-height:20px;font:13px system-ui,sans-serif;color:var(--mute);margin-bottom:6px}
+.invite{margin-top:18px;padding:14px;border:1px dashed var(--line);border-radius:14px}
+.invite h2{font-size:17px;margin:0 0 6px}
+textarea{width:100%;min-height:74px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px;font:14px Georgia,serif;resize:none}
+.invite .r{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<main>
+<h1>Figment</h1>
+<p class="sub">Describe the home you imagine. Drag to look around, pinch to zoom, then keep changing it, one sentence at a time.</p>
+<div class="stage"><div id="scene"></div><div class="cap"><b id="nm"></b><p id="ds"></p></div></div>
+<div class="row"><input id="q" type="text" placeholder="A glass house by the sea at sunset…" autocomplete="off"><button id="go">Build</button></div>
+<div id="status"></div>
+<div class="chips" id="chips"></div>
+<div class="invite">
+<h2>Invite a friend to build theirs</h2>
+<textarea id="msg" readonly></textarea>
+<div class="r"><button class="alt" id="cp">Copy invite</button><span id="cps" style="font:13px system-ui,sans-serif;color:var(--mute)"></span></div>
+</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+
+(function(){
+var DEF={name:"The Little Cottage",blurb:"A cosy start. Tell me what to change.",style:"cottage",sky:"day",wall:"#f3e3c3",roof:"#b5523b",floors:1,setting:"meadow",feats:["trees","flowers","chimney"]};
+var STYLES=["modern","cottage","cabin","villa","castle","treehouse"],SKIES=["day","dusk","night","dawn"],SETS=["meadow","snow","desert","beach","mountain"],FEATS=["pool","trees","flowers","chimney","balcony","solar","fence","car","sea","mountains","lights"];
+var state=JSON.parse(JSON.stringify(DEF)),busy=false,sample=null;
+var $=function(i){return document.getElementById(i)};
+function hex(c,d){return /^#[0-9a-f]{6}$/i.test(c)?c:d}
+function clean(o){
+ var s=state;
+ var r={name:String(o.name||s.name).slice(0,40),blurb:String(o.blurb||s.blurb).slice(0,140),
+  style:STYLES.indexOf(o.style)>-1?o.style:s.style,sky:SKIES.indexOf(o.sky)>-1?o.sky:s.sky,
+  wall:hex(o.wall,s.wall),roof:hex(o.roof,s.roof),floors:Math.max(1,Math.min(3,parseInt(o.floors)||s.floors)),
+  setting:SETS.indexOf(o.setting)>-1?o.setting:s.setting,
+  feats:Array.isArray(o.feats)?o.feats.filter(function(f){return FEATS.indexOf(f)>-1}).slice(0,9):s.feats};
+ return r;
+}
+function fallback(t,s){
+ t=t.toLowerCase();var o=JSON.parse(JSON.stringify(s));
+ var m={modern:/modern|glass|minimal/,cabin:/cabin|log|wood/,villa:/villa|mansion|luxury/,castle:/castle|palace|fort/,treehouse:/tree ?house/,cottage:/cottage|cosy|cozy/};
+ for(var k in m)if(m[k].test(t))o.style=k;
+ if(/night|moon|stars/.test(t))o.sky="night";else if(/sunset|dusk|evening/.test(t))o.sky="dusk";else if(/dawn|sunrise|morning/.test(t))o.sky="dawn";else if(/day|sunny/.test(t))o.sky="day";
+ if(/snow|winter/.test(t))o.setting="snow";else if(/desert/.test(t))o.setting="desert";else if(/beach|sea|ocean/.test(t))o.setting="beach";else if(/mountain/.test(t))o.setting="mountain";
+ var fm={pool:/pool/,flowers:/flower|garden/,solar:/solar/,car:/car\b|garage/,fence:/fence/,balcony:/balcon/,lights:/light|lantern/,trees:/tree|forest/};
+ for(var f in fm)if(fm[f].test(t)&&o.feats.indexOf(f)<0)o.feats.push(f);
+ var fl=t.match(/(\d)[ -]?(floor|stor)/);if(fl)o.floors=Math.min(3,+fl[1]);
+ var cols={red:"#c0453a",blue:"#4a7fc1",green:"#5f9a6a",pink:"#e79ab5",white:"#f6f3ee",black:"#2d2d34",yellow:"#f0c75e",purple:"#8a6cc4",orange:"#e58a45"};
+ for(var c in cols)if(t.indexOf(c)>-1){o.wall=cols[c]}
+ return clean(o);
+}
+function ask(t){
+ var prompt="You design a tiny illustrated house scene. Current scene JSON:\n"+JSON.stringify(state)+
+ "\nThe person says: "+JSON.stringify(t)+
+ "\nApply their request to the scene, keeping everything else unless it conflicts. Reply with ONLY a JSON object, no markdown, with keys: name (a lovely 2-5 word title), blurb (one warm sentence, max 20 words, describing the home), style (one of "+STYLES.join("|")+"), sky (one of "+SKIES.join("|")+"), wall (hex color), roof (hex color), floors (1-3), setting (one of "+SETS.join("|")+"), feats (array, any of "+FEATS.join("|")+"). Pick colors that match the mood they describe.";
+ return sample.json(prompt,{modelTier:"quick",cache:false});
+}
+var W=8,D=6,FH=2.6,box=$("scene"),T=window.THREE,ren,scene,cam,H,gnd,sun,hemi,disc,stars,ok=false;
+var GR={meadow:0x5f9a4f,snow:0xf3f6fa,desert:0xd9b97c,beach:0xe6d3a0,mountain:0x6f8a5c};
+var SK={day:{bg:0x9fd8ff,sp:[.5,.8,.4],sc:0xfff2d6,si:1.15,hi:.65,st:0},dusk:{bg:0xe2866a,sp:[-.9,.2,.5],sc:0xff9a5a,si:.9,hi:.38,st:.2},night:{bg:0x0a1030,sp:[.3,.6,-.4],sc:0x8fa8ff,si:.3,hi:.28,st:1},dawn:{bg:0xf3bfd0,sp:[.9,.22,.3],sc:0xffc9a0,si:.85,hi:.5,st:0}};
+var cur=null,az=.6,el=.3,dist=25,auto=true;
+function R(i){var x=Math.sin(i*127.1+311.7)*43758.5453;return x-Math.floor(x)}
+function M(c,r,m){return new THREE.MeshStandardMaterial({color:c,roughness:r==null?.8:r,metalness:m||0})}
+function G(w,h,d){return new THREE.BoxGeometry(w,h,d)}
+function add(g,mt,x,y,z,ry){var m=new THREE.Mesh(g,mt);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;if(ry)m.rotation.y=ry;H.add(m);return m}
+function init(){
+ try{
+  ren=new T.WebGLRenderer({antialias:true});
+  ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFSoftShadowMap;ren.outputEncoding=T.sRGBEncoding;ren.toneMapping=T.ACESFilmicToneMapping;ren.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  box.appendChild(ren.domElement);
+  scene=new T.Scene();cam=new T.PerspectiveCamera(40,1.25,.1,400);H=new T.Group();scene.add(H);
+  sun=new T.DirectionalLight(0xffffff,1);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);var c=sun.shadow.camera;c.left=-18;c.right=18;c.top=18;c.bottom=-18;c.near=1;c.far=90;sun.shadow.bias=-.0006;scene.add(sun);
+  hemi=new T.HemisphereLight(0xffffff,0x445533,.6);scene.add(hemi);
+  gnd=new T.Mesh(new T.CircleGeometry(70,64),M(0x5f9a4f,1));gnd.rotation.x=-Math.PI/2;gnd.receiveShadow=true;scene.add(gnd);
+  disc=new T.Mesh(new T.SphereGeometry(5,24,16),new T.MeshBasicMaterial({color:0xfff6d0,fog:false}));scene.add(disc);
+  var p=[];for(var i=0;i<500;i++){var a=R(i)*6.283,b=R(i+900)*1.3+.1,r=200;p.push(Math.cos(a)*Math.cos(b)*r,Math.sin(b)*r,Math.sin(a)*Math.cos(b)*r)}
+  var sg=new T.BufferGeometry();sg.setAttribute("position",new T.Float32BufferAttribute(p,3));
+  stars=new T.Points(sg,new T.PointsMaterial({color:0xffffff,size:1.6,sizeAttenuation:false,transparent:true,opacity:0,fog:false}));scene.add(stars);
+  var t=SK.day;cur={bg:new T.Color(t.bg),sp:new T.Vector3().fromArray(t.sp),sc:new T.Color(t.sc),si:t.si,hi:t.hi,st:0};scene.fog=new T.Fog(t.bg,45,150);
+  ok=true;size();
+ }catch(e){box.innerHTML='<p style="padding:24px;line-height:1.4;font-family:system-ui">Your browser could not start 3D. Try another browser or device.</p>'}
+}
+function size(){if(!ok)return;var w=box.clientWidth||360,h=Math.round(w*.85);ren.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()}
+function build(s){
+ if(!ok)return;
+ while(H.children.length){var ch=H.children.pop();ch.traverse(function(o){if(o.geometry)o.geometry.dispose()})}
+ var has=function(f){return s.feats.indexOf(f)>-1},tree=s.style==="treehouse",y0=tree?3.2:0,n=s.floors,top=y0+FH*n;
+ var lit=s.sky==="night"||s.sky==="dusk"||has("lights"),snow=s.setting==="snow";
+ var sc=function(c){var k=new T.Color(c);return snow?k.lerp(new T.Color(0xffffff),.55):k};
+ var wall=M(s.wall,.9),roof=M(sc(s.roof),.7),trim=M(0xf4efe6,.6),stone=M(0xb9b3a8,.9),
+ glass=new T.MeshStandardMaterial({color:0x9fd0e8,roughness:.05,metalness:.7,emissive:lit?0xffc15e:0,emissiveIntensity:lit?.9:0});
+ gnd.material.color.set(GR[s.setting]);
+ var modern=s.style==="modern",gable=s.style==="cottage"||s.style==="cabin"||s.style==="treehouse";
+ function win(x,y,z,ry,k){add(G(1.5*k,1.5,.08),trim,x,y,z,ry);add(G(1.3*k,1.3,.14),glass,x,y,z,ry)}
+ if(tree){add(new T.CylinderGeometry(.9,1.3,y0,12),M(0x6b4a32,1),0,y0/2,0);add(G(W+1,.3,D+1),M(0x7a5638,.9),0,y0-.15,0)}
+ for(var f=0;f<n;f++){
+  var fw=modern&&f>0?W*.8:W,fx=modern&&f>0?.8:0,y=y0+FH*f+FH/2;
+  add(G(fw,FH,D),wall,fx,y,0);
+  add(G(fw+.1,.18,D+.1),trim,fx,y0+FH*f+.09,0);
+  var k=modern?1.7:1,xs=f===0?[-fw*.3,fw*.3]:[-fw*.3,0,fw*.3];
+  xs.forEach(function(wx){win(fx+wx,y+.1,D/2+.02,0,k);win(fx+wx,y+.1,-D/2-.02,0,k)});
+  win(fx+fw/2+.02,y+.1,0,Math.PI/2,1.3);win(fx-fw/2-.02,y+.1,0,Math.PI/2,1.3);
+ }
+ add(G(1.3,2.2,.12),M(0x4a3426,.7),0,y0+1.1,D/2+.05);
+ add(G(2.2,.2,1.2),stone,0,y0+.1,D/2+.7);
+ if(!tree)add(G(1.4,.04,7),M(0xcfc8bb,1),0,.02,D/2+4.3);
+ if(modern)add(G(W+1.4,.3,D+1.4),roof,0,top+.15,0);
+ else if(gable){var hw=W/2+.5,h=s.style==="cabin"?2:2.8,sh=new T.Shape();sh.moveTo(-hw,0);sh.lineTo(hw,0);sh.lineTo(0,h);sh.closePath();
+  var g=new T.ExtrudeGeometry(sh,{depth:D+1,bevelEnabled:false});g.translate(0,0,-(D+1)/2);add(g,roof,0,top,0);
+  if(has("solar")){add(G(2.6,.08,3.2),M(0x1d2f5c,.2,.6),hw/2+.03,top+h/2+.07,0).rotation.z=-Math.atan2(h,hw)}
+  if(has("chimney"))add(G(.9,2.2,.9),M(0x8a5a4a,.9),2.2,top+1.6,-1)}
+ else if(s.style==="villa"){var cg=new T.ConeGeometry((W+1.4)/2*Math.SQRT2,2.4,4);cg.rotateY(Math.PI/4);var cm=add(cg,roof,0,top+1.2,0);cm.scale.z=(D+1.4)/(W+1.4);
+  if(has("chimney"))add(G(.9,2.6,.9),M(0x8a5a4a,.9),2,top+1.6,-1)}
+ else if(s.style==="castle"){[[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(q){add(new T.CylinderGeometry(1.4,1.5,FH*n+1.6,16),wall,q[0]*W/2,(FH*n+1.6)/2,q[1]*D/2);add(new T.ConeGeometry(1.8,2.6,16),roof,q[0]*W/2,FH*n+1.6+1.3,q[1]*D/2)});
+  for(var b=-3;b<=3;b++){add(G(.8,.6,.5),wall,b*1.1,top+.3,D/2);add(G(.8,.6,.5),wall,b*1.1,top+.3,-D/2)}}
+ if(has("solar")&&(modern||s.style==="castle"))add(G(3,.08,2),M(0x1d2f5c,.2,.6),1,top+(modern?.4:.7),0);
+ if(has("balcony")&&n>=2){add(G(3.6,.15,1.4),trim,0,y0+FH+.08,D/2+.7);for(var r=-4;r<=4;r++)add(G(.06,.9,.06),trim,r*.42,y0+FH+.6,D/2+1.35);add(G(3.6,.06,.06),trim,0,y0+FH+1.05,D/2+1.35)}
+ var lm=lit?new T.PointLight(0xffb86b,1.1,16):null;if(lm){lm.position.set(0,y0+2,D/2+2.5);H.add(lm)}
+ if(has("pool")){add(G(5.2,.1,3.8),M(0xdcd5c6,.9),7.6,.05,3.2);add(G(4.2,.14,2.8),M(0x3fb6e0,.05,.3),7.6,.1,3.2)}
+ if(has("trees"))[[-9,-4,1],[10,-6,1.2],[-11,4,.9],[12.5,0,1],[-7,-9,1.3]].forEach(function(t,i){var k=t[2];add(new T.CylinderGeometry(.25*k,.35*k,2*k,8),M(0x6b4a32,1),t[0],k,t[1]);
+  var lc=snow?0xe4f0ea:(s.sky==="night"?0x2b5a3a:[0x3f9a58,0x4aa860,0x358a4e][i%3]);
+  add(new T.IcosahedronGeometry(1.6*k,1),M(lc,.9),t[0],3.2*k,t[1]).material.flatShading=true;add(new T.IcosahedronGeometry(1.1*k,1),M(lc,.9),t[0],4.6*k,t[1])});
+ if(has("flowers")){var fc=[0xff7aa8,0xffd45e,0xc9a6ff,0xff9a5e];for(var i=0;i<40;i++){var fx=-10+R(i)*20;if(Math.abs(fx)<1.2||(has("pool")&&fx>4.8&&fx<10.4))continue;add(new T.SphereGeometry(.16,8,6),M(fc[i%4],.6),fx,.22,D/2+1.4+R(i+50)*4)}}
+ if(has("fence")){for(var i=-10;i<=10;i++){if(Math.abs(i)<2)continue;add(G(.12,1,.12),trim,i*1.1,.5,10.5)}add(G(9.4,.1,.08),trim,-6.2,.75,10.5);add(G(9.4,.1,.08),trim,6.2,.75,10.5)}
+ if(has("car")){var cx=-7,cz=6;add(G(3.2,.7,1.5),M(0xd94b4b,.35,.5),cx,.65,cz);add(G(1.7,.6,1.3),M(0xc13b3b,.35,.5),cx-.1,1.25,cz);
+  [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(q){var w=add(new T.CylinderGeometry(.32,.32,.2,12),M(0x1b1b1b,.9),cx+q[0]*1,.32,cz+q[1]*.7);w.rotation.x=Math.PI/2})}
+ if(has("sea")||s.setting==="beach"){var sea=add(new T.PlaneGeometry(140,38),M(s.sky==="night"?0x16306a:0x2f9fd8,.05,.4),0,.06,-32);sea.rotation.x=-Math.PI/2;sea.castShadow=false}
+ if(has("mountains")||s.setting==="mountain"){[[-34,-54,16,22],[0,-60,20,28],[36,-52,15,20]].forEach(function(m){add(new T.ConeGeometry(m[2],m[3],7),M(0x7f8fae,1),m[0],m[3]/2,m[1]);add(new T.ConeGeometry(m[2]*.32,m[3]*.3,7),M(0xffffff,.8),m[0],m[3]*.85,m[1])})}
+ if(has("lights")){[-1.6,1.6].forEach(function(lx){for(var j=0;j<3;j++){add(new T.CylinderGeometry(.04,.04,.7,6),M(0x333333),lx,.35,D/2+2+j*2);add(new T.SphereGeometry(.14,10,8),new T.MeshBasicMaterial({color:0xffd27a}),lx,.78,D/2+2+j*2)}})}
+}
+function frame(){
+ requestAnimationFrame(frame);if(!ok)return;
+ var t=SK[state.sky];cur.bg.lerp(new T.Color(t.bg),.06);scene.background=cur.bg;scene.fog.color.copy(cur.bg);
+ cur.sp.lerp(new T.Vector3().fromArray(t.sp),.06);cur.sc.lerp(new T.Color(t.sc),.06);cur.si+=(t.si-cur.si)*.06;cur.hi+=(t.hi-cur.hi)*.06;cur.st+=(t.st-cur.st)*.06;
+ sun.position.copy(cur.sp).normalize().multiplyScalar(40);sun.color.copy(cur.sc);sun.intensity=cur.si;hemi.intensity=cur.hi;hemi.color.copy(cur.bg).lerp(new T.Color(0xffffff),.5);
+ disc.position.copy(sun.position).normalize().multiplyScalar(150);disc.material.color.copy(cur.sc).lerp(new T.Color(0xffffff),.5);
+ stars.material.opacity=cur.st;stars.rotation.y+=.0003;
+ if(auto)az+=.002;
+ var ty=state.style==="treehouse"?4.2:2.6;
+ cam.position.set(Math.sin(az)*Math.cos(el)*dist,ty+Math.sin(el)*dist,Math.cos(az)*Math.cos(el)*dist);cam.lookAt(0,ty,0);
+ ren.render(scene,cam);
+}
+var ptr={},pd=0;function pdist(){var k=Object.keys(ptr);if(k.length<2)return 0;var a=ptr[k[0]],b=ptr[k[1]];return Math.hypot(a.x-b.x,a.y-b.y)}
+box.addEventListener("pointerdown",function(e){ptr[e.pointerId]={x:e.clientX,y:e.clientY};pd=pdist();auto=false;box.style.cursor="grabbing";try{box.setPointerCapture(e.pointerId)}catch(_){}});
+function pup(e){delete ptr[e.pointerId];pd=pdist();if(!Object.keys(ptr).length)box.style.cursor="grab"}window.addEventListener("pointerup",pup);window.addEventListener("pointercancel",pup);
+window.addEventListener("pointermove",function(e){var p=ptr[e.pointerId];if(!p)return;ptr[e.pointerId]={x:e.clientX,y:e.clientY};if(Object.keys(ptr).length>1){var d=pdist();if(pd&&d)dist=Math.max(5,Math.min(45,dist*pd/d));pd=d;return}az-=(e.clientX-p.x)*.008;el=Math.max(.02,Math.min(1.5,el+(e.clientY-p.y)*.006))});box.addEventListener("dblclick",function(){az=.6;el=.3;dist=25});
+box.addEventListener("wheel",function(e){e.preventDefault();dist=Math.max(5,Math.min(45,dist+e.deltaY*.02))},{passive:false});
+window.addEventListener("resize",size);
+function draw(){build(state);$("nm").textContent=state.name;$("ds").textContent=state.blurb;
+ $("msg").value="I just imagined “"+state.name+"” on Figment. Now describe your dream house and watch it appear: "+location.href}
+function say(t){$("status").textContent=t}
+async function run(t){
+ t=(t||"").trim();if(!t||busy)return;busy=true;$("go").disabled=true;say("Imagining it…");
+ var next=null;
+ try{if(sample){next=clean(await ask(t))}}catch(e){if(e&&e.code==="rate_limited"){say("Too many requests. Wait a moment and try again.")}}
+ if(!next){next=fallback(t,state);say(sample?"Simple mode this time. Try again for a richer result.":"Simple mode: I understood the main words.")}else say("Done. What would you change?");
+ state=next;draw();$("q").value="";busy=false;$("go").disabled=false;
+}
+var ex=["Make it a glass house by the sea at sunset","Add a pool and a red car","Turn it into a treehouse at night","Three floors, pink walls, snowy mountains","Make it a castle"];
+ex.forEach(function(t){var b=document.createElement("button");b.className="chip";b.textContent=t;b.onclick=function(){run(t)};$("chips").appendChild(b)});
+$("go").onclick=function(){run($("q").value)};
+$("q").addEventListener("keydown",function(e){if(e.key==="Enter")run($("q").value)});
+$("cp").onclick=function(){var m=$("msg");m.select();var ok2=false;try{ok2=!!(navigator.clipboard&&navigator.clipboard.writeText(m.value))}catch(e){}
+ $("cps").textContent=ok2?"Copied. Send it to a friend.":"Press and hold the text to copy it."};
+if(T){init();draw();frame()}else box.textContent="3D could not load. Check your connection and reload.";
+if(window.claude&&claude.use){claude.use("sample").then(function(s){sample=s}).catch(function(){})}
+})();
+</script>
+</body>
+</html>
